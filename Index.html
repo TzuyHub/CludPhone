@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudPhone Android 13 (Live ADB Stream)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #070a12;
+      color: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 12px;
+    }
+    .phone {
+      width: min(380px, 100vw - 84px);
+      height: min(740px, 100vh - 28px);
+      border-radius: 34px;
+      background: #0b0f19;
+      box-shadow: 0 28px 80px rgba(0,0,0,0.85), 0 0 0 7px #1e293b, 0 0 0 9px #334155;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .topbar {
+      height: 30px;
+      padding: 0 14px;
+      background: rgba(0,0,0,0.75);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ef4444; margin-right: 6px; }
+    .dot.ok { background: #10b981; }
+    .screen-wrap {
+      position: relative;
+      flex: 1;
+      background: #020617;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      touch-action: none;
+    }
+    #screen {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      cursor: pointer;
+    }
+    .navbar {
+      height: 44px;
+      background: #020617;
+      border-top: 1px solid #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+    }
+    .navbar button, .side button {
+      background: transparent;
+      border: none;
+      color: #cbd5e1;
+      cursor: pointer;
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 13px;
+      transition: background 0.15s;
+    }
+    .navbar button:hover, .side button:hover { background: #1e293b; color: #fff; }
+    .side {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+      border-radius: 18px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+    }
+    .side button { font-size: 11px; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 54px; padding: 8px 4px; }
+    .side button.active { background: #065f46; color: #a7f3d0; }
+    #apkInput { display: none; }
+    #toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: rgba(15,23,42,0.95); border: 1px solid #334155;
+      color: #f8fafc; padding: 8px 14px; border-radius: 999px; font-size: 12px;
+      display: none; z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="phone">
+    <div class="topbar">
+      <span><span id="statusDot" class="dot"></span><span id="statusText">Dang ket noi...</span></span>
+      <span id="specText">--</span>
+    </div>
+    <div class="screen-wrap">
+      <img id="screen" alt="Live Android 13 Stream" />
+    </div>
+    <div class="navbar">
+      <button onclick="sendKey(4)" title="Back">&#9664;</button>
+      <button onclick="sendKey(3)" title="Home">&#9679;</button>
+      <button onclick="sendKey(187)" title="Recents">&#9632;</button>
+    </div>
+  </div>
+
+  <div class="side">
+    <button onclick="launchRoblox()" title="Mo Roblox">Roblox</button>
+    <button id="afkBtn" onclick="toggleAfk()" title="Anti-AFK">AFK</button>
+    <button onclick="sendKey(62)" title="Jump / Space">Jump</button>
+    <button onclick="document.getElementById('apkInput').click()" title="Cai APK">APK</button>
+    <button onclick="rebootPhone()" title="Reboot">Reboot</button>
+    <input type="file" id="apkInput" accept=".apk" />
+  </div>
+
+  <div id="toast"></div>
+
+  <script>
+    let phoneW = 720, phoneH = 1280, afkOn = false;
+    const screenEl = document.getElementById('screen');
+    const toastEl = document.getElementById('toast');
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.style.display = 'block';
+      clearTimeout(window._tt);
+      window._tt = setTimeout(() => { toastEl.style.display = 'none'; }, 2400);
+    }
+
+    async function refreshStatus() {
+      try {
+        const res = await fetch('/api/status');
+        const data = await res.json();
+        phoneW = data.width || 720;
+        phoneH = data.height || 1280;
+        afkOn = !!(data.afk && data.afk.enabled);
+        document.getElementById('statusDot').classList.toggle('ok', data.connected);
+        document.getElementById('statusText').textContent = data.connected ? `Android ${data.android_version}` : 'Mat ket noi ADB';
+        document.getElementById('specText').textContent = `${data.abi} · ${Math.round((data.ram_mb || 0) / 1024)}GB`;
+        document.getElementById('afkBtn').classList.toggle('active', afkOn);
+      } catch (e) {
+        document.getElementById('statusText').textContent = 'Chua ket noi server';
+      }
+    }
+
+    function connectStream() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/ws/screen`);
+      ws.binaryType = 'blob';
+      let lastUrl = null;
+      ws.onmessage = (ev) => {
+        const url = URL.createObjectURL(ev.data);
+        screenEl.src = url;
+        if (lastUrl) URL.revokeObjectURL(lastUrl);
+        lastUrl = url;
+      };
+      ws.onclose = () => setTimeout(connectStream, 1500);
+    }
+
+    function mapCoords(e) {
+      const rect = screenEl.getBoundingClientRect();
+      const x = Math.round(((e.clientX - rect.left) / rect.width) * phoneW);
+      const y = Math.round(((e.clientY - rect.top) / rect.height) * phoneH);
+      return { x: Math.max(0, Math.min(phoneW, x)), y: Math.max(0, Math.min(phoneH, y)) };
+    }
+
+    let downPos = null;
+    screenEl.addEventListener('pointerdown', (e) => { downPos = mapCoords(e); });
+    screenEl.addEventListener('pointerup', async (e) => {
+      if (!downPos) return;
+      const upPos = mapCoords(e);
+      const dist = Math.hypot(upPos.x - downPos.x, upPos.y - downPos.y);
+      if (dist < 18) {
+        await fetch('/api/tap', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(upPos) });
+      } else {
+        await fetch('/api/swipe', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ x1: downPos.x, y1: downPos.y, x2: upPos.x, y2: upPos.y, duration_ms: 250 })
+        });
+      }
+      downPos = null;
+    });
+
+    async function sendKey(keycode) {
+      await fetch('/api/key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keycode }) });
+    }
+    async function launchRoblox() {
+      await fetch('/api/launch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ package: 'com.roblox.client' }) });
+      showToast('Da gui lenh mo Roblox');
+    }
+    async function toggleAfk() {
+      afkOn = !afkOn;
+      await fetch('/api/afk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: afkOn, interval_sec: 900, watchdog: true, package: 'com.roblox.client' }) });
+      document.getElementById('afkBtn').classList.toggle('active', afkOn);
+      showToast(afkOn ? 'Da bat Anti-AFK (15 phut/lan)' : 'Da tat Anti-AFK');
+    }
+    async function rebootPhone() {
+      await fetch('/api/reboot', { method: 'POST' });
+      showToast('Dang reboot Android 13...');
+    }
+
+    document.getElementById('apkInput').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      showToast(`Dang cai ${f.name}...`);
+      const fd = new FormData();
+      fd.append('file', f);
+      const res = await fetch('/api/install-apk', { method: 'POST', body: fd });
+      const data = await res.json();
+      showToast(data.ok ? `Cai thanh cong ${f.name}` : `Loi cai APK: ${data.stderr}`);
+      e.target.value = '';
+    });
+
+    refreshStatus();
+    setInterval(refreshStatus, 5000);
+    connectStream();
+  </script>
+</body>
+</html>
