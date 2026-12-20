@@ -1,0 +1,23 @@
+services:
+  redroid-13:
+    image: redroid/redroid:13.0.0_64only-latest
+    container_name: cloudphone-android13
+    privileged: true
+    restart: unless-stopped
+    ports:
+      # Chi bind 127.0.0.1 de bao mat tuyet doi (khong lo port 5555 ra Internet)
+      - "127.0.0.1:5555:5555"
+    volumes:
+      - ./data/android13:/data
+    mem_limit: 8g
+    cpus: 4
+    command:
+      - androidboot.redroid_width=720
+      - androidboot.redroid_height=1280
+      - androidboot.redroid_dpi=320
+      - androidboot.redroid_fps=30
+      - androidboot.redroid_gpu_mode=host
+      # Neu VPS x86_64 khong co GPU ho tro host, doi thanh: androidboot.redroid_gpu_mode=guest
+
+  # De chay nhieu may ao cung luc, copy block redroid-13 thanh redroid-13-b,
+  # doi container_name, doi port "127.0.0.1:5556:5555" va doi ./data/android13-b:/data
